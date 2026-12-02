@@ -360,8 +360,8 @@ tbody tr:hover{background:#f8f9fb}
 
 <!-- ===== 同步更新提示 ===== -->
 <div id="syncUpdateBanner" style="display:none;background:linear-gradient(135deg,#667eea,#764ba2);color:#fff;padding:10px 20px;text-align:center;font-size:13px;font-weight:600;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap">
-  <span>🔔 检测到其他设备有数据更新</span>
-  <button onclick="location.reload()" style="background:rgba(255,255,255,0.25);color:#fff;border:1px solid rgba(255,255,255,0.4);padding:5px 16px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600">🔄 刷新查看</button>
+  <span>🔔 其他成员提交了新数据（您正在填写的内容已保留）</span>
+  <button onclick="refreshCurrentView();document.getElementById('syncUpdateBanner').style.display='none'" style="background:rgba(255,255,255,0.25);color:#fff;border:1px solid rgba(255,255,255,0.4);padding:5px 16px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600">👀 查看更新</button>
   <button onclick="document.getElementById('syncUpdateBanner').style.display='none'" style="background:transparent;color:rgba(255,255,255,0.8);border:none;cursor:pointer;font-size:18px;line-height:1">×</button>
 </div>
 <div id="integrityWarning" style="display:none;background:linear-gradient(135deg,#e74c3c,#c0392b);color:#fff;padding:10px 20px;text-align:center;font-size:13px;font-weight:600;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap">
@@ -1112,6 +1112,27 @@ function isDemoData(){
   } catch(e){ return false; }
 }
 
+// 安全刷新当前视图：只重绘列表数据，不触碰用户正在填写的表单/编辑弹窗
+// 背景：多人同时填报时，8 秒轮询检测到他人提交会触发同步；
+//       若此时调用 populateWorklogForm() 或 location.reload()，会清空本地未提交内容。
+// 表单的初始化/清空只保留在用户主动切换 tab（switchTab）与提交成功后（handleAddWorklog）。
+function refreshCurrentView(){
+  try {
+    var editModal = document.getElementById('editModal');
+    if(editModal && editModal.style.display === 'flex') return; // 编辑弹窗打开时不打断
+    var activeTab = document.querySelector('.tab.active');
+    if(!activeTab) return;
+    var tn = activeTab.id.replace('tab-','');
+    if(tn==='dashboard') renderDashboard();
+    else if(tn==='worklog') renderMyWorklogs(); // 关键：只刷"我的记录"列表，不清空填报表单
+    else if(tn==='pending') renderPendingWorklogs();
+    else if(tn==='allworklogs') renderAllWorklogs();
+    else if(tn==='employees') renderEmployeeList();
+    else if(tn==='projects'){ renderCategoryList(); renderWorkhourTypeList(); renderWorkhourTypeNameList(); renderProjectList(); }
+    else if(tn==='export') refreshExportPreview();
+  } catch(e){}
+}
+
 // 轮询：检测 Supabase 是否有其他设备写入的新数据
 async function syncFromServer(){
   try {
@@ -1144,20 +1165,8 @@ async function syncFromServer(){
     });
     if(changed){
       _syncCount++;
-      // 自动刷新当前页面视图（云端修复的数据即时生效）
-      try {
-        var activeTab = document.querySelector('.tab.active');
-        if(activeTab){
-          var tn = activeTab.id.replace('tab-','');
-          if(tn==='dashboard') renderDashboard();
-          else if(tn==='worklog'){ populateWorklogForm(); renderMyWorklogs(); }
-          else if(tn==='pending') renderPendingWorklogs();
-          else if(tn==='allworklogs') renderAllWorklogs();
-          else if(tn==='employees') renderEmployeeList();
-          else if(tn==='projects'){ renderCategoryList(); renderWorkhourTypeList(); renderWorkhourTypeNameList(); renderProjectList(); }
-          else if(tn==='export') refreshExportPreview();
-        }
-      } catch(e){}
+      // 多人并发保护：只刷新列表/看板，绝不重置其他成员正在填写的表单
+      refreshCurrentView();
       var banner = document.getElementById('syncUpdateBanner');
       if(banner) banner.style.display = 'flex';
     }
@@ -3731,6 +3740,7 @@ function openEditModal(title, subtitle, fieldsHtml, saveCallback){
 function closeEditModal(){
   document.getElementById('editModal').style.display = 'none';
   _editCallback = null;
+  refreshCurrentView(); // 编辑期间暂停的同步刷新，关闭后补上
 }
 
 document.getElementById('editModalSaveBtn').addEventListener('click', function(){
